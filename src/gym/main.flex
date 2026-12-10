@@ -67,9 +67,9 @@ fn main(argc, argv) {
         if pl_equal(action, "worker") { syscall(3, 3, 0, 0, 0, 0, 0); }
         let options = alloc(128); if !gg_options(argc, argv, options) { gg_usage(); return 2; }
         if gg_native_case(load64(options)) || pb_vget(options, 9) {
-            let result = gg_native_run(options); if gr_error { pl_print(2, "PuppyBotGym: "); pl_print(2, gr_error); pl_print(2, "\n"); } return result;
+            let result = gg_native_run(options); if gr_runner_error { pl_print(2, "PuppyBotGym: "); pl_print(2, gr_runner_error); pl_print(2, "\n"); } return result;
         }
-        let result = gr_run(options); if gr_error { pl_print(2, "PuppyBotGym: "); pl_print(2, gr_error); pl_print(2, "\n"); } return result;
+        let result = gr_run(options); if gr_runner_error { pl_print(2, "PuppyBotGym: "); pl_print(2, gr_runner_error); pl_print(2, "\n"); } return result;
     }
     gg_usage(); return 2;
 }

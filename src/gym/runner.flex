@@ -4,9 +4,9 @@ import "../host/config.flex";
 
 // One retained run arena; only the firmware process owns controller state.
 global gr_context = 0;
-global gr_error = 0;
+global gr_runner_error = 0;
 
-fn gr_fail(message) { gr_error = message; return 0; }
+fn gr_runner_fail(message) { gr_runner_error = message; return 0; }
 fn gr_path(out, directory, leaf) {
     let b = pl_scratch + 512; pl_builder(b, out, 4096); pl_text(b, directory); pl_char(b, 47); pl_text(b, leaf); return !load64(b + 24);
 }
@@ -19,8 +19,8 @@ fn gr_int_array(b, values, size) {
     pl_char(b, 91); let i = 0; while i < size { if i { pl_char(b, 44); } pl_int(b, pb_vget(values, i)); i = i + 1; } return pl_char(b, 93);
 }
 fn gr_write_json(context, leaf) {
-    let path = context + 4096; if !gr_path(path, load64(context), leaf) { return gr_fail("artifact path exceeds limit"); }
-    let b = context + 256; if load64(b + 24) || pl_atomic_file(path, context + 8192, load64(b + 8)) { return gr_fail("cannot persist run artifact"); } return 1;
+    let path = context + 4096; if !gr_path(path, load64(context), leaf) { return gr_runner_fail("artifact path exceeds limit"); }
+    let b = context + 256; if load64(b + 24) || pl_atomic_file(path, context + 8192, load64(b + 8)) { return gr_runner_fail("cannot persist run artifact"); } return 1;
 }
 fn gr_plant_json(context, b) {
     let plant = pb_vget(context, 2); let bus = pb_vget(context, 3); pl_char(b, 91); let i = 0;
@@ -59,14 +59,14 @@ fn gr_log_packet(context, request, n, reply, size) {
     let b = context + 288; pl_builder(b, context + 16384, 4096);
     pl_text(b, "{\"timeMs\":"); pl_uint(b, pb_vget(context, 10)); pl_text(b, ",\"tx\":"); gr_hex(b, request, n); pl_text(b, ",\"rx\":");
     if size < 0 { pl_text(b, "null"); } else { gr_hex(b, reply, size); } pl_text(b, "}\n");
-    if load64(b + 24) || pl_write(pb_vget(context, 5), context + 16384, load64(b + 8)) { return gr_fail("cannot write serial journal"); } return 1;
+    if load64(b + 24) || pl_write(pb_vget(context, 5), context + 16384, load64(b + 8)) { return gr_runner_fail("cannot write serial journal"); } return 1;
 }
 fn gr_exchange(context, expected) {
     let fd = pb_vget(context, 1); let count = 0;
     while count < 21 {
-        if gx_receive(fd, 2000) != 1 { return gr_fail("firmware transport closed or timed out"); }
+        if gx_receive(fd, 2000) != 1 { return gr_runner_fail("firmware transport closed or timed out"); }
         if gx_kind == expected { return 1; }
-        if gx_kind != 102 || gx_size > 256 { return gr_fail("unexpected firmware message"); }
+        if gx_kind != 102 || gx_size > 256 { return gr_runner_fail("unexpected firmware message"); }
         let reply = pb_vget(context, 3) + 14000; let n = gx_size;
         let size = pb_fake_transaction(pb_vget(context, 3), gx_rx + 24, n, reply);
         if !gr_log_packet(context, gx_rx + 24, n, reply, size) { return 0; }
@@ -75,40 +75,40 @@ fn gr_exchange(context, expected) {
         if size <= 0 { if !gx_send(fd, 4, reply, 0) { return 0; } } else { if !gx_send(fd, 3, reply, size) { return 0; } }
         count = count + 1;
     }
-    return gr_fail("firmware cycle exceeded exchange bound");
+    return gr_runner_fail("firmware cycle exceeded exchange bound");
 }
 fn gr_wire(context, command, body, size) {
     let data = context + 1024; store64(data, pb_vget(context, 10)); store8(data + 8, 1); store8(data + 9, command); pb_put16(data + 10, size); pb_copy(data + 12, body, size);
     let b = context + 288; pl_builder(b, context + 16384, 4096); pl_text(b, "{\"timeMs\":"); pl_uint(b, pb_vget(context, 10));
     pl_text(b, ",\"frame\":"); gr_hex(b, data + 8, size + 4); pl_text(b, "}\n");
-    if pl_write(pb_vget(context, 6), context + 16384, load64(b + 8)) { return gr_fail("cannot write command journal"); }
+    if pl_write(pb_vget(context, 6), context + 16384, load64(b + 8)) { return gr_runner_fail("cannot write command journal"); }
     return gx_send(pb_vget(context, 1), 5, data, size + 12) && gr_exchange(context, 104);
 }
 fn gr_observation(context) {
-    if gx_size < 4 || pb_u16(gx_rx + 24) != 1 || load8(gx_rx + 26) != 7 || load8(gx_rx + 27) != 4 { return gr_fail("invalid firmware telemetry"); }
+    if gx_size < 4 || pb_u16(gx_rx + 24) != 1 || load8(gx_rx + 26) != 7 || load8(gx_rx + 27) != 4 { return gr_runner_fail("invalid firmware telemetry"); }
     let at = 28; let i = 0;
     while i < 4 {
-        if at + 25 > 24 + gx_size { return gr_fail("truncated firmware telemetry"); }
-        let n = load8(gx_rx + at + 24); if n > 63 || at + 25 + n > 24 + gx_size { return gr_fail("invalid firmware fault"); }
+        if at + 25 > 24 + gx_size { return gr_runner_fail("truncated firmware telemetry"); }
+        let n = load8(gx_rx + at + 24); if n > 63 || at + 25 + n > 24 + gx_size { return gr_runner_fail("invalid firmware fault"); }
         if !i { pb_copy(context + 512, gx_rx + at + 25, n); store8(context + 512 + n, 0); }
         at = at + 25 + n; i = i + 1;
     }
     let b = context + 288; pl_builder(b, context + 16384, 4096);
     pl_text(b, "{\"step\":"); pl_uint(b, pb_vget(context, 9)); pl_text(b, ",\"timeMs\":"); pl_uint(b, pb_vget(context, 10));
     pl_text(b, ",\"plant\":"); gr_plant_json(context, b); pl_text(b, ",\"telemetry\":"); gr_hex(b, gx_rx + 24, gx_size); pl_text(b, "}\n");
-    if load64(b + 24) || pl_write(pb_vget(context, 4), context + 16384, load64(b + 8)) { return gr_fail("cannot write observation journal"); } return 1;
+    if load64(b + 24) || pl_write(pb_vget(context, 4), context + 16384, load64(b + 8)) { return gr_runner_fail("cannot write observation journal"); } return 1;
 }
 fn gr_prepare(options) {
     let context = alloc(24576); gr_context = context; let directory = pb_vget(options, 2); store64(context, directory);
     pb_vset(context, 7, load64(options)); pb_vset(context, 8, pb_vget(options, 1)); let path = context + 4096;
-    if syscall(83, directory, 448, 0, 0, 0, 0) { return gr_fail("run directory must be new and its parent must exist"); }
+    if syscall(83, directory, 448, 0, 0, 0, 0) { return gr_runner_fail("run directory must be new and its parent must exist"); }
     let config = alloc(448); pb_config_default(config); pb_zero(config + 8, 32); pb_copy(config + 8, "PB-GYM-0001", 11); pb_vset(config + 40, 2, 5);
     let bus = alloc(16384); let plant = alloc(2048); let stalled = pl_equal(load64(options), "joint-stall");
     gs_init(plant, config, bus, pb_vget(options, 1), stalled - 1); pb_vset(context, 2, plant); pb_vset(context, 3, bus);
     gs_targets(context + 384, config, pb_vget(options, 1), stalled);
     let b = context + 256; pl_builder(b, context + 8192, 8192); pc_emit(b, config); pl_char(b, 10); if !gr_write_json(context, "config.json") { return 0; }
-    gr_path(path, directory, "firmware.elf"); if !gr_copy_firmware(pb_vget(options, 3), path) { return gr_fail("cannot snapshot native firmware executable"); }
-    gr_path(path, directory, "gym.elf"); if !gr_copy_firmware("/proc/self/exe", path) { return gr_fail("cannot snapshot Gym executable"); }
+    gr_path(path, directory, "firmware.elf"); if !gr_copy_firmware(pb_vget(options, 3), path) { return gr_runner_fail("cannot snapshot native firmware executable"); }
+    gr_path(path, directory, "gym.elf"); if !gr_copy_firmware("/proc/self/exe", path) { return gr_runner_fail("cannot snapshot Gym executable"); }
     pl_builder(b, context + 8192, 8192);
     pl_text(b, "{\"schema\":\"puppybotgym.manifest.v1\",\"case\":"); pj_text(b, load64(options));
     pl_text(b, ",\"caseVersion\":1,\"policy\":\"scripted-joint-targets-v1\",\"seed\":"); pl_uint(b, pb_vget(options, 1));
@@ -117,16 +117,16 @@ fn gr_prepare(options) {
     let names = alloc(24); store64(names, "observations.jsonl"); store64(names + 8, "serial.jsonl"); store64(names + 16, "commands.jsonl"); let i = 0;
     while i < 3 {
         gr_path(path, directory, pb_vget(names, i)); let fd = syscall(2, path, 0x800c1, 384, 0, 0, 0);
-        if fd < 0 { return gr_fail("cannot create run journals"); } pb_vset(context, 4 + i, fd); i = i + 1;
+        if fd < 0 { return gr_runner_fail("cannot create run journals"); } pb_vset(context, 4 + i, fd); i = i + 1;
     }
     return gr_status(context, "starting", "initializing native firmware", 0);
 }
 fn gr_start(context) {
     let executable = context + 2048; gr_path(executable, load64(context), "firmware.elf"); let path = context + 4096; gr_path(path, load64(context), "firmware.log");
     let args = alloc(32); store64(args, executable); store64(args + 8, "--gym-fd"); store64(args + 16, "3");
-    if !gx_spawn(executable, args, path, context + 128) { return gr_fail("cannot start native firmware process"); }
+    if !gx_spawn(executable, args, path, context + 128) { return gr_runner_fail("cannot start native firmware process"); }
     pb_vset(context, 1, load64(context + 136)); let config = load64(pb_vget(context, 2));
-    if !gx_send(pb_vget(context, 1), 1, config, 448) || !gr_exchange(context, 101) || gx_size != 8 { return gr_fail("native firmware failed to boot"); }
+    if !gx_send(pb_vget(context, 1), 1, config, 448) || !gr_exchange(context, 101) || gx_size != 8 { return gr_runner_fail("native firmware failed to boot"); }
     let b = context + 256; pl_builder(b, context + 8192, 8192);
     pl_text(b, "{\"schema\":\"puppybotgym.endpoint.v1\",\"firmwarePid\":"); pl_int(b, load64(context + 128));
     pl_text(b, ",\"url\":\"ws://127.0.0.1:"); pl_uint(b, load64(gx_rx + 24)); pl_text(b, "/ws\",\"backend\":\"servo-plant-v1\"}\n");
@@ -141,7 +141,7 @@ fn gr_control(context, paused) {
     if pl_equal(data, "stop") { return -1; } if pl_equal(data, "pause") { return 1; } if pl_equal(data, "resume") { return 0; } return -2;
 }
 fn gr_run(options) {
-    gr_error = 0; if !gr_prepare(options) { return 2; } let context = gr_context; let ok = gr_start(context);
+    gr_runner_error = 0; if !gr_prepare(options) { return 2; } let context = gr_context; let ok = gr_start(context);
     let outcome = "error"; let reason = "native firmware failed to start"; let passed = 0; let stable = 0; let paused = pb_vget(options, 6); let tick = 0;
     let stalled = pl_equal(load64(options), "joint-stall"); let active = ok; let signal = pl_signals(); let signal_data = alloc(128); let body = context + 1536;
     if paused && ok { gr_status(context, "paused", "simulation time is frozen", 0); }
