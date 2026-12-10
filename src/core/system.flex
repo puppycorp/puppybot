@@ -21,6 +21,12 @@ fn pb_system_temperature_enable(system) {
 fn pb_system_cancel(system) {
     let robot = load64(system); let mode = pb_vget(system, 11);
     let t0 = pb_vget(system, 12); let t1 = pb_vget(system, 13); let t2 = pb_vget(system, 14); let t3 = pb_vget(system, 15);
+    // A cancelled mode write has no acknowledgement. Permit its replacement
+    // handshake immediately, without bypassing the ACK or failed-mode throttle.
+    if pb_system_active(system) && pb_vget(system, 1) == 3 {
+        let index = pb_vget(system, 2);
+        if index >= 0 && index < 4 { store64(pb_wheel_ready(robot, index), 0); store64(pb_wheel_attempt(robot, index), -1); }
+    }
     pb_system_init(system, robot); pb_vset(system, 11, mode);
     pb_vset(system, 12, t0); pb_vset(system, 13, t1); pb_vset(system, 14, t2); pb_vset(system, 15, t3); return 0;
 }

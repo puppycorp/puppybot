@@ -98,9 +98,38 @@ fn contracts_drive_timeout() {
     pb_drive_tick(drive, 500); if pb_vget(drive, 9) { return 44; }
     return 0;
 }
+// Cancelling an unacknowledged mode write must not consume the next jog's
+//500ms lease in the failed-mode1000ms retry window. A fresh ACK is still needed.
+fn contracts_cancel_mode() {
+    let robot = alloc(8192); let system = alloc(2048); let values = alloc(64);
+    pb_robot_init(robot, 0); pb_system_init(system, robot); pb_system_temperature_enable(system);
+    let i = 0; while i < 4 { pb_vset(system, 12 + i, 1000 + i); i = i + 1; }
+    if !pb_begin_wheel(robot, 0, 1, 10, 1) { return 45; }
+    pb_vset(system, 1, 3); pb_vset(system, 2, 0); pb_vset(system, 8, 1);
+    let command = system + 640; pb_vset(command, 0, 1); pb_vset(command, 1, 220); pb_vset(command, 2, 1);
+    pb_system_cancel(system);
+    if !pb_vget(system, 11) { return 46; }
+    i = 0; while i < 4 { if pb_vget(system, 12 + i) != 1000 + i { return 47; } i = i + 1; }
+    if load64(pb_wheel_ready(robot, 0)) { return 48; }
+    pb_vset(system, 3, 20); pb_vset(system, 8, 1); pb_vset(command, 0, 1); pb_vset(command, 1, 220); pb_vset(command, 2, 1);
+    if pb_system_next_output(system) <= 0 || pb_vget(system, 1) != 3 || load8(pb_system_packet(system) + 5) != 33 { return 49; }
+    if load64(pb_wheel_ready(robot, 0)) { return 50; }
+    if pb_system_complete(system, 1, 0) <= 0 || pb_vget(system, 1) != 4 || !load64(pb_wheel_ready(robot, 0)) { return 51; }
+    // Actual failed acknowledgements retain the original retry throttle.
+    pb_arm_mode_result(robot, 0, 1, 1, 0); store64(pb_wheel_attempt(robot, 0), 30);
+    if pb_begin_wheel(robot, 0, 1, 40, 0) || !pb_begin_wheel(robot, 0, 1, 1030, 0) { return 52; }
+    pb_vset(system, 1, 1); pb_vset(system, 8, 1); pb_system_cancel(system);
+    if pb_begin_wheel(robot, 0, 1, 1040, 0) { return 53; }
+    // The command deadman deadline itself remains500ms.
+    pb_vset(values, 0, 0); pb_vset(values, 1, 1); pb_arm_command(robot, 2, values, 100); pb_as(robot, PB_A_LAST_OK, 600);
+    if pb_command_timeout_ms != 500 || pb_deadman(robot, 600) { return 54; }
+    pb_as(robot, PB_A_LAST_OK, 601); if pb_deadman(robot, 601) != 6 { return 55; }
+    return 0;
+}
 fn main() {
     let result = contracts_parser(); if result { return result; }
     result = contracts_commands(); if result { return result; }
     result = contracts_scheduler(); if result { return result; }
-    return contracts_drive_timeout();
+    result = contracts_drive_timeout(); if result { return result; }
+    return contracts_cancel_mode();
 }
