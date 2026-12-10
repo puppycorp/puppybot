@@ -20,7 +20,7 @@ def main():
     stage=ROOT/'build/flex/pup-compiler-source'
     if source==stage or stage in source.parents:
         raise SystemExit("Choose the upstream compiler source, not the isolated build directory.")
-    for name in ('compiler','vm','lib'):
+    for name in ('compiler','vm','lib','scripts/lib'):
         if (stage/name).exists(): shutil.rmtree(stage/name)
         shutil.copytree(source/name,stage/name,dirs_exist_ok=True)
     patch=ROOT/'src/compiler/gpu-inference.patch'

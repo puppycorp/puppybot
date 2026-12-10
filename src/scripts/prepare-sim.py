@@ -146,11 +146,15 @@ def triangles(path):
         yield from visit(index, identity())
 
 
-def prepare(output):
-    model = ROOT / 'models/puppybot'
-    urdf = model / 'final2/urdf/final2.urdf'
+def prepare(output, model=None):
+    model = (model or ROOT / 'models/puppybot').resolve()
     profile_path = model / 'robotdreams.json'
     profile = json.loads(profile_path.read_text())
+    urdf = model / profile['robot']['model']['path']
+    package = urdf.parent.parent
+    def source_name(path):
+        return os.path.relpath(path, ROOT)
+
     robot = ET.parse(urdf).getroot()
     links = {e.get('name'): e for e in robot.findall('link')}
     children = {}
@@ -163,7 +167,7 @@ def prepare(output):
         raise ValueError('URDF must have one root')
     groups, geometry, link_frames, visited, mesh_cache = [], [], {}, set(), {}
     colliders = []
-    sources = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in (urdf, profile_path)}
+    sources = {source_name(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in (urdf, profile_path)}
     mapping = profile['analyticToUrdf']['joints']
     arm = {mapping[name]['joint']: (i, mapping[name]['scale'], mapping[name]['offset'])
            for i, name in enumerate(('yaw', 'shoulder', 'elbow', 'wrist'))}
@@ -180,9 +184,9 @@ def prepare(output):
                 raise ValueError('zero joint axis')
             axis = [x/length for x in axis]
             control, scale, offset = arm.get(name, (-1, 1, 0))
-            if name in ('revolute_1_3', 'revolute_1_4', 'revolute_1_5', 'revolute_1_7'):
+            if name not in arm and name in profile.get('wheelJoints', ('revolute_1_3', 'revolute_1_4', 'revolute_1_5', 'revolute_1_7')):
                 control = 4
-            if name in ('revolute_4', 'revolute_6'):
+            if name not in arm and name in profile.get('steeringJoints', ('revolute_4', 'revolute_6')):
                 control = 5
         groups.append(dict(parent=parent, origin=m, axis=axis, control=control,
                            scale=scale, offset=offset, name=name))
@@ -202,10 +206,13 @@ def prepare(output):
             if mesh is None:
                 raise ValueError('expected owned mesh visual')
             uri = mesh.get('filename')
-            if not uri.startswith('package://final2/'):
+            prefix = 'package://' + package.name + '/'
+            if not uri.startswith(prefix):
                 raise ValueError('unexpected mesh package')
-            path = model / 'final2' / uri.removeprefix('package://final2/')
-            sources[str(path.relative_to(ROOT))] = hashlib.sha256(path.read_bytes()).hexdigest()
+            path = (package / uri.removeprefix(prefix)).resolve()
+            if not path.is_relative_to(package.resolve()):
+                raise ValueError('mesh path escapes package')
+            sources[source_name(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
             scale = numbers(mesh.get('scale'), (1, 1, 1))
             if max(scale) != min(scale) or min(scale) <= 0:
                 raise ValueError('normal conversion requires positive uniform visual scale')
@@ -224,7 +231,7 @@ def prepare(output):
             ancestor = g
             while ancestor >= 0 and groups[ancestor]['control'] != 0:
                 ancestor = groups[ancestor]['parent']
-            if ancestor >= 0:
+            if ancestor >= 0 and name not in profile.get('collisionExcludeLinks', ()):
                 low = [min(p[i] for p in local_points) for i in range(3)]
                 high = [max(p[i] for p in local_points) for i in range(3)]
                 colliders.append(dict(group=g, link=name, centre=[(a+b)/2 for a, b in zip(low, high)],
@@ -269,11 +276,17 @@ def prepare(output):
         radius = max(math.sqrt(max(0, sum(v*v for v in p)-a*a)) for p, a in zip(points, axial))
         wheels.append(dict(group=index, axialCentre=(min(axial)+max(axial))/2,
                            radius=radius, halfWidth=(max(axial)-min(axial))/2))
-    if len(wheels) != 4:
-        raise ValueError('expected four wheel meshes')
+    expected_wheels = len(profile.get('wheelJoints', (0, 1, 2, 3)))
+    if len(wheels) != expected_wheels or len(wheels) not in (0, 4):
+        raise ValueError('expected zero or four wheel meshes matching the profile')
     struct.pack_into('<8sq', tail, 72, b'PBSWH001', len(wheels))
     for index, wheel in enumerate(wheels):
         struct.pack_into('<q3d', tail, 88+index*32, wheel['group'], wheel['axialCentre'], wheel['radius'], wheel['halfWidth'])
+    # Fixed joints are folded into groups. Preserve the actual TCP link axes
+    # separately so mounted tools/cameras do not inherit a group's other axes.
+    tcp_axes = multiply(tcp_frame, transform((0, 0, 0), profile['tcp'].get('rotation', (0, 0, 0))))
+    struct.pack_into('<4s9f', tail, 216, b'TCP1',
+                     *(tcp_axes[col*4+row] for col in range(3) for row in range(3)))
     output.parent.mkdir(parents=True, exist_ok=True)
     collision_offset = len(header)+len(records)+len(tail)+len(vertices)
     struct.pack_into('<2q', header, 48, len(colliders), collision_offset)
@@ -290,4 +303,6 @@ def prepare(output):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=ROOT/'build/flex/sim/puppybot.bin')
-    prepare(parser.parse_args().output)
+    parser.add_argument('--model', type=Path, help='Model directory containing robotdreams.json')
+    options = parser.parse_args()
+    prepare(options.output, options.model)

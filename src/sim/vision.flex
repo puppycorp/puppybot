@@ -27,20 +27,8 @@ fn ps_vision_reset() {
     pb_zero(ps_vision_box, 32); pb_zero(ps_vision_estimate, 24); return 0;
 }
 fn ps_vision_fail(reason) { ps_vision_state = "failed"; ps_vision_reason = reason; return 0; }
-fn ps_vision_target_create() {
-    let target = render_depth_target(ps_device, 640, 480); if !target { return 0; }
-    let p = load64(ps_device + 24); gui__put32(p, 0); render_gl(ps_device, "glGenTextures", 1, p, 0, 0, 0, 0);
-    let color = render_track(ps_device, 4, gui__u32(p)); if !color { return 0; }
-    render_gl(ps_device, "glBindTexture", 0x0de1, color, 0, 0, 0, 0);
-    let args = alloc(88); pb_zero(args, 88); store64(args, 0x0de1); store64(args + 16, 0x8051); store64(args + 24, 640); store64(args + 32, 480); store64(args + 48, 0x1907); store64(args + 56, 0x1401);
-    ffi_call_words(gui_gl_cached_proc(load64(ps_device), "glTexImage2D"), args); syscall(11, args, 88, 0, 0, 0, 0);
-    render_gl(ps_device, "glTexParameteri", 0x0de1, 0x2801, 0x2600, 0, 0, 0); render_gl(ps_device, "glTexParameteri", 0x0de1, 0x2800, 0x2600, 0, 0, 0);
-    render_gl(ps_device, "glBindFramebuffer", 0x8d40, load64(target + 16), 0, 0, 0, 0);
-    render_gl(ps_device, "glFramebufferTexture2D", 0x8d40, 0x8ce0, 0x0de1, color, 0, 0);
-    render_gl(ps_device, "glDrawBuffer", 0x8ce0, 0, 0, 0, 0, 0); render_gl(ps_device, "glReadBuffer", 0x8ce0, 0, 0, 0, 0, 0);
-    if render_gl(ps_device, "glCheckFramebufferStatus", 0x8d40, 0, 0, 0, 0, 0) != 0x8cd5 { return 0; }
-    return target;
-}
+fn ps_vision_target_create() { return ps_rgb_target(640, 480); }
+
 fn ps_sensor_capture(path) {
     // Export the mounted TCP sensor through a clean FBO. Observer panels,
     // colour components and labels never enter a model's input image.

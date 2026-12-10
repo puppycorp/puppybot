@@ -7,7 +7,6 @@ global ps_bin_frame = 0;
 global ps_bin_parts = 0;
 global ps_bin_local_point = 0;
 
-fn ps_float(n, d) { return pb_f64_to_f32(ps_number(n, d)); }
 fn ps_body_shape(id) {
     let index = id; if ps_case_index >= 0 && id > ps_case_bin_body { index = index + 4; } return ph_shape(ps_physics, index);
 }

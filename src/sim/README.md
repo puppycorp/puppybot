@@ -38,7 +38,11 @@ four semantic arm joints use `models/puppybot/robotdreams.json`'s scale/offset
 mapping. Passive linkage joints retain their exported reference angles.
 
 The build writes `build/flex/sim/puppybot.bin` and a source hash receipt beside
-it. Shared renderer/physics dependency hashes are in `dependencies.json`.
+it. The pack also preserves the actual TCP link's fixed orientation in its
+metadata, allowing the sibling RoboBand fixed-arm environment to attach its
+suction tool and camera to the same URDF plate. Native mesh/capture helpers are
+shared through `primitives.flex`; rover transforms and rendering are preserved.
+Shared renderer/physics dependency hashes are in `dependencies.json`.
 Assets are published by atomic replacement so rebuilding preserves active
 memory mappings in open simulations. A build-only dependency mirror redirects binary64 imports and duplicate
 lowering registrations to the controller's pinned IEEE implementation. It

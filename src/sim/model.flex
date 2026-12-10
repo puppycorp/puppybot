@@ -1,21 +1,30 @@
 // Joint records and packed vertices come from the owned URDF/glTF export.
 import "../core/arm.flex";
+import "../core/packed.flex";
 import "../host/linux.flex";
 
 global ps_asset = 0;
 global ps_groups = 0;
+global ps_model_wheels = 0;
 global ps_vertices = 0;
 global ps_world_matrices = 0;
 global ps_matrix_scratch = 0;
 global ps_root = 0;
 global ps_rotation = 0;
 global ps_tcp = 0;
+global ps_tcp_frame = 0;
+global ps_tcp_mount = 0;
+global ps_tcp_frame_valid = 0;
 global ps_model_fraction = 0;
+// Optional explicit pose for offline CAD planning; live feedback remains default.
+global ps_pose_angles = 0;
 global ps_arm_colliders = 0;
 global ps_arm_collider_count = 0;
 
 fn ps_number(n, d) { return f64_div(f64_from_i64(n), f64_from_i64(d)); }
+fn ps_float(n, d) { return pb_f64_to_f32(ps_number(n, d)); }
 fn ps_joint_angle(robot, plant, index) {
+    if ps_pose_angles { return pb_vget(ps_pose_angles, index); }
     let j = pb_joint(robot, index); let p = plant + 128 + index * 64; let tick = load64(p + 16); let angle = pb_tick_angle(j, tick);
     if ps_model_fraction { angle = f64_add(angle, f64_div(f64_mul(ps_number(load64(p) - tick * 1000, 1000), f64_div(PB_TAU, f64_from_i64(4096))), pb_j(j, PB_J_SIGN))); }
     return angle;
@@ -91,15 +100,30 @@ fn ps_model_load(path) {
         i = i + 1;
     }
     let metadata = ps_asset + 64 + ps_groups * 256;
-    if load64(metadata + 72) != load64("PBSWH001") || load64(metadata + 80) != 4 { return 0; }
+    ps_model_wheels = load64(metadata + 80);
+    if load64(metadata + 72) != load64("PBSWH001") || (ps_model_wheels != 0 && ps_model_wheels != 4) { return 0; }
     i = 0;
-    while i < 4 {
+    while i < ps_model_wheels {
         let r = metadata + 88 + i * 32; let group = load64(r);
         if group < 0 || group >= ps_groups || load64(ps_asset + 64 + group * 256 + 8) != 4 { return 0; }
         if !f64_is_finite(load64(r + 8)) || !f64_is_finite(load64(r + 16)) || !f64_is_finite(load64(r + 24)) || !f64_gt(load64(r + 16), 0) || !f64_gt(load64(r + 24), 0) || f64_gt(load64(r + 16), ps_number(1, 10)) || f64_gt(load64(r + 24), ps_number(1, 10)) { return 0; }
         i = i + 1;
     }
-    ps_world_matrices = alloc(ps_groups * 128); ps_matrix_scratch = alloc(128); ps_root = alloc(128); ps_rotation = alloc(128); ps_tcp = alloc(24); return 1;
+    ps_world_matrices = alloc(ps_groups * 128); ps_matrix_scratch = alloc(128); ps_root = alloc(128); ps_rotation = alloc(128); ps_tcp = alloc(24);
+    ps_tcp_frame = alloc(128); ps_tcp_mount = alloc(128); ps_identity(ps_tcp_mount);
+    ps_tcp_frame_valid = pb_u32(metadata + 216) == pb_u32("TCP1");
+    if ps_tcp_frame_valid {
+        let col = 0;
+        while col < 3 { let row = 0;
+            while row < 3 {
+                let value = pb_f32_to_f64(pb_u32(metadata + 220 + (col * 3 + row) * 4));
+                if !f64_is_finite(value) || f64_gt(f64_magnitude(value), PB_ONE) { return 0; }
+                pb_vset(ps_tcp_mount, col * 4 + row, value); row = row + 1;
+            }
+            col = col + 1;
+        }
+    }
+    return 1;
 }
 fn ps_model_evaluate(robot, plant, x, y, heading, wheel, matrices, root, rotation, tcp) {
     ps_identity(root); pb_vset(root, 0, f64_cos(heading)); pb_vset(root, 1, f64_sin(heading));
@@ -119,5 +143,26 @@ fn ps_model_evaluate(robot, plant, x, y, heading, wheel, matrices, root, rotatio
     return ps_point(tcp, matrices + load64(ps_asset + 24) * 128, ps_asset + 64 + ps_groups * 256);
 }
 fn ps_model_update(robot, plant, x, y, heading, wheel) {
-    return ps_model_evaluate(robot, plant, x, y, heading, wheel, ps_world_matrices, ps_root, ps_rotation, ps_tcp);
+    ps_model_evaluate(robot, plant, x, y, heading, wheel, ps_world_matrices, ps_root, ps_rotation, ps_tcp);
+    ps_multiply(ps_tcp_frame, ps_world_matrices + load64(ps_asset + 24) * 128, ps_tcp_mount);
+    pb_copy(ps_tcp_frame + 96, ps_tcp, 24); return 1;
+}
+
+fn ps_matrix_quaternion(q, m) {
+    let trace = f64_add(load64(m), f64_add(load64(m + 40), load64(m + 80)));
+    if f64_gt(trace, 0) {
+        let s = f64_mul(f64_sqrt(f64_add(trace, PB_ONE)), f64_from_i64(2));
+        store64(q, pb_f64_to_f32(f64_div(f64_sub(load64(m + 48), load64(m + 72)), s)));
+        store64(q + 8, pb_f64_to_f32(f64_div(f64_sub(load64(m + 64), load64(m + 16)), s)));
+        store64(q + 16, pb_f64_to_f32(f64_div(f64_sub(load64(m + 8), load64(m + 32)), s))); store64(q + 24, pb_f64_to_f32(f64_mul(s, ps_number(1, 4))));
+    } else {
+        let axis = 0; if f64_gt(load64(m + 40), load64(m)) { axis = 1; } if f64_gt(load64(m + 80), load64(m + axis * 40)) { axis = 2; }
+        let u = (axis + 1) % 3; let v = (axis + 2) % 3;
+        let s = f64_mul(f64_sqrt(f64_sub(f64_add(PB_ONE, load64(m + axis * 40)), f64_add(load64(m + u * 40), load64(m + v * 40)))), f64_from_i64(2));
+        store64(q + axis * 8, pb_f64_to_f32(f64_mul(s, ps_number(1, 4))));
+        store64(q + u * 8, pb_f64_to_f32(f64_div(f64_add(load64(m + (u * 4 + axis) * 8), load64(m + (axis * 4 + u) * 8)), s)));
+        store64(q + v * 8, pb_f64_to_f32(f64_div(f64_add(load64(m + (v * 4 + axis) * 8), load64(m + (axis * 4 + v) * 8)), s)));
+        store64(q + 24, pb_f64_to_f32(f64_div(f64_sub(load64(m + (u * 4 + v) * 8), load64(m + (v * 4 + u) * 8)), s)));
+    }
+    return q;
 }

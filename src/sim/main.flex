@@ -407,7 +407,7 @@ fn main(argc, argv) {
     if spawn && !ps_environment_spawn(spawn) { pl_print(2, "--spawn requires an environment and [x,y,headingRadians] inside its bounds.\n"); return 2; }
     ps_tcp_view = tcp_view; if tcp_view < 0 { ps_tcp_view = !hidden && !headless; }
     ps_live_enabled = detector_view; if detector_view < 0 { ps_live_enabled = !hidden && !headless && ps_vision_requested; }
-    if !ps_model_load(model) { pl_print(2, "Invalid/missing simulation assets. Run ./src/scripts/build-sim.sh first.\n"); return 2; }
+    if !ps_model_load(model) || ps_model_wheels != 4 { pl_print(2, "Invalid/missing simulation assets. Run ./src/scripts/build-sim.sh first.\n"); return 2; }
     if ps_gym_directory {
         if syscall(83, ps_gym_directory, 448, 0, 0, 0, 0) { pl_print(2, "Gym output directory must be new and its parent must exist.\n"); return 2; }
         record = ps_gym_path("simulation.jsonl"); video = ps_gym_path("mission.mp4"); capture = ps_gym_path("outcome.png"); ps_video_fps = 5; until_done = 1;
